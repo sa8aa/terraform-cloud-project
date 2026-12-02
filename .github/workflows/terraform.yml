@@ -1,0 +1,273 @@
+name: Terraform
+
+run-name: >-
+  Terraform - ${{ github.event_name == 'workflow_dispatch'
+  && format('{0} {1}', inputs.action, inputs.environment)
+  || github.event_name }}
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths:
+      - "modules/**"
+      - "environments/**"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Environnement ciblé"
+        type: choice
+        options: [dev, test, prod]
+        required: true
+      action:
+        description: "Action"
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+      confirm:
+        description: "Pour apply ou destroy : retaper le nom de l'environnement"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.17.2"
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  quality:
+    name: Qualité (fmt, validate)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Installer Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Refuser les fichiers interdits
+        run: |
+          if git ls-files | grep -E '(\.tfstate(\..*)?$|(^|/)\.terraform/|(^|/)tfplan$|\.pem$|(^|/)\.env$)'; then
+            echo "::error::Des fichiers d'état, de plan ou de secrets sont versionnés."
+            exit 1
+          fi
+          if git grep -nE 'AKIA[0-9A-Z]{16}' -- . ; then
+            echo "::error::Une clé d'accès AWS semble présente dans le dépôt."
+            exit 1
+          fi
+
+      - name: terraform fmt -check
+        run: terraform fmt -check -recursive -diff
+
+      - name: terraform init et validate (sans backend)
+        run: |
+          for dir in bootstrap environments/dev environments/test environments/prod; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false
+            terraform -chdir="$dir" validate
+            echo "::endgroup::"
+          done
+
+  targets:
+    name: Choisir les environnements
+    needs: quality
+    runs-on: ubuntu-latest
+    outputs:
+      plan_matrix: ${{ steps.select.outputs.plan_matrix }}
+      apply_env: ${{ steps.select.outputs.apply_env }}
+      action: ${{ steps.select.outputs.action }}
+    steps:
+      - id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_ENV: ${{ inputs.environment }}
+          INPUT_ACTION: ${{ inputs.action }}
+          INPUT_CONFIRM: ${{ inputs.confirm }}
+        run: |
+          apply_env=""
+          action="apply"
+          case "$EVENT" in
+            pull_request)
+              matrix='["dev","test","prod"]'
+              ;;
+            push)
+              # Seul dev est déployé automatiquement.
+              matrix='["dev"]'
+              apply_env="dev"
+              ;;
+            workflow_dispatch)
+              matrix="[\"$INPUT_ENV\"]"
+              action="$INPUT_ACTION"
+              if [ "$INPUT_ACTION" != "plan" ]; then
+                if [ "$REF" != "refs/heads/main" ]; then
+                  echo "::error::apply et destroy sont réservés à la branche main."
+                  exit 1
+                fi
+                if [ "$INPUT_CONFIRM" != "$INPUT_ENV" ]; then
+                  echo "::error::Confirmation absente : saisir '$INPUT_ENV'."
+                  exit 1
+                fi
+                apply_env="$INPUT_ENV"
+              fi
+              ;;
+          esac
+          {
+            echo "plan_matrix=$matrix"
+            echo "apply_env=$apply_env"
+            echo "action=$action"
+          } >> "$GITHUB_OUTPUT"
+
+  plan:
+    name: Plan (${{ matrix.environment }})
+    needs: targets
+    # Les Pull Requests issues de forks n'obtiennent pas d'accès au Cloud.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(needs.targets.outputs.plan_matrix) }}
+    defaults:
+      run:
+        working-directory: environments/${{ matrix.environment }}
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Installer Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      # Learner Lab : clés temporaires stockées dans les secrets GitHub (à renouveler à chaque session).
+      - name: Authentification AWS (secrets)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: terraform fmt -check
+        run: terraform fmt -check
+
+      - name: terraform init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: terraform validate
+        run: terraform validate
+
+      - name: terraform plan
+        env:
+          ACTION: ${{ needs.targets.outputs.action }}
+        run: |
+          extra=""
+          if [ "$ACTION" = "destroy" ]; then extra="-destroy"; fi
+          terraform plan -input=false -lock-timeout=5m $extra -out=tfplan
+          terraform show -no-color tfplan > plan.txt
+
+      - name: Publier le plan dans le résumé
+        env:
+          TARGET: ${{ matrix.environment }}
+        run: |
+          {
+            echo "## Plan Terraform - environnement \`$TARGET\`"
+            echo '```'
+            head -c 60000 plan.txt
+            echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Conserver le plan
+        uses: actions/upload-artifact@v7
+        with:
+          name: tfplan-${{ matrix.environment }}
+          path: |
+            environments/${{ matrix.environment }}/tfplan
+            environments/${{ matrix.environment }}/plan.txt
+            environments/${{ matrix.environment }}/.terraform.lock.hcl
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 5
+
+  apply:
+    name: ${{ needs.targets.outputs.action }} (${{ needs.targets.outputs.apply_env }})
+    needs: [targets, plan]
+    if: needs.targets.outputs.apply_env != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # L'environnement GitHub porte la validation manuelle (test et prod).
+    environment: ${{ needs.targets.outputs.apply_env }}
+    concurrency:
+      group: terraform-apply-${{ needs.targets.outputs.apply_env }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      TARGET: ${{ needs.targets.outputs.apply_env }}
+    defaults:
+      run:
+        working-directory: environments/${{ needs.targets.outputs.apply_env }}
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Installer Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Authentification AWS (secrets)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Récupérer le plan validé
+        uses: actions/download-artifact@v8
+        with:
+          name: tfplan-${{ needs.targets.outputs.apply_env }}
+          path: environments/${{ needs.targets.outputs.apply_env }}
+
+      - name: terraform init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: terraform apply (plan conservé)
+        run: terraform apply -input=false -lock-timeout=5m tfplan
+
+      - name: Vérifier l'application
+        if: needs.targets.outputs.action == 'apply'
+        run: |
+          url=$(terraform output -raw app_url)
+          for i in $(seq 1 40); do
+            if curl -fsS --max-time 5 "$url" > page.html; then
+              echo "Application disponible : $url" | tee -a "$GITHUB_STEP_SUMMARY"
+              cat page.html
+              exit 0
+            fi
+            echo "Tentative $i : pas encore disponible."
+            sleep 15
+          done
+          echo "::error::L'application ne répond pas après 10 minutes."
+          exit 1

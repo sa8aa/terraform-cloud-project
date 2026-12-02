@@ -1,0 +1,29 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+plan.txt
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# .terraform.lock.hcl doit être versionné : ne pas l'ignorer.
+# environments/*/terraform.tfvars ne contient que des valeurs non sensibles et est versionné.
+bootstrap/terraform.tfvars
+*.auto.tfvars
+secrets.tfvars
+
+# Secrets et fichiers locaux
+.env
+*.pem
+*.key
+.DS_Store
+evidence/
+
+# Learner Lab bootstrap (état local)
+bootstrap-lab/terraform.tfvars

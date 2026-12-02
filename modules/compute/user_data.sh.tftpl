@@ -1,0 +1,39 @@
+#!/bin/bash
+# Installe un serveur Web léger et publie une page identifiant l'instance.
+set -euxo pipefail
+
+# Nouvelles tentatives : la sortie réseau peut mettre quelques secondes à répondre.
+for attempt in 1 2 3 4 5; do
+  dnf install -y nginx && break
+  sleep 15
+done
+
+# IMDSv2 : un jeton est obligatoire pour lire les métadonnées.
+TOKEN=$(curl -sS --retry 5 -X PUT "http://169.254.169.254/latest/api/token" \
+  -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+
+metadata() {
+  curl -sS --retry 5 -H "X-aws-ec2-metadata-token: $TOKEN" \
+    "http://169.254.169.254/latest/meta-data/$1"
+}
+
+INSTANCE_ID=$(metadata instance-id)
+ZONE=$(metadata placement/availability-zone)
+
+cat > /usr/share/nginx/html/index.html <<HTML
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Terraform Cloud Project</title></head>
+<body style="font-family: sans-serif; text-align: center; margin-top: 4rem">
+  <h1>Terraform Cloud Project</h1>
+  <p>Projet : ${project_name} - Environnement : ${environment}</p>
+  <p>Host: $(hostname)</p>
+  <p>Instance: $INSTANCE_ID</p>
+  <p>Zone: $ZONE</p>
+</body>
+</html>
+HTML
+
+echo "OK" > /usr/share/nginx/html/health
+
+systemctl enable --now nginx

@@ -1,0 +1,11 @@
+# Copier vers terraform.tfvars (ignoré par Git pour ce dossier).
+aws_region   = "us-east-1"
+project_name = "cloud5"
+owner        = "votre-nom-ou-equipe"
+
+# Dépôt récent (après le 15/07/2026) : "proprietaire@123456/terraform-cloud-project@789012"
+# Identifiants : gh api repos/<proprietaire>/<depot> --jq '.owner.id, .id'
+github_repository = "proprietaire@123456/terraform-cloud-project@789012"
+
+create_oidc_provider = true
+state_admin_arns     = []

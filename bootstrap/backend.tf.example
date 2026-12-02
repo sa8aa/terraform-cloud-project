@@ -1,0 +1,11 @@
+# Après le premier apply : copier ce fichier en backend.tf, puis
+#   terraform init -migrate-state -backend-config="bucket=<state_bucket_name>"
+# L'état du bootstrap quitte alors le poste local.
+terraform {
+  backend "s3" {
+    key          = "bootstrap/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
