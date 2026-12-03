@@ -22,7 +22,7 @@ locals {
   account_id               = data.aws_caller_identity.current.account_id
   data_bucket_name         = "${local.name_prefix}-data-${local.account_id}"
   permissions_boundary_arn = "arn:aws:iam::${local.account_id}:policy/${var.project_name}-app-boundary"
-  app_port                 = 80
+  app_port                 = 81
   db_port                  = 3306
 }
 
