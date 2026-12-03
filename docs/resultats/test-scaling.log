@@ -1,0 +1,7 @@
+Capacité 2 -> 3
+01:28:57  InService=2 (attendu 3)
+01:29:13  InService=3 (attendu 3)
+Retour à 2
+01:29:16  InService=3 (attendu 2)
+01:29:32  InService=2 (attendu 2)
+RÉUSSI : le nombre d'instances s'est adapté.

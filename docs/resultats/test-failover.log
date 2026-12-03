@@ -1,0 +1,18 @@
+Cibles saines : i-033f045b964d24246 i-09ec075296a710b14
+Arrêter l'instance i-033f045b964d24246 ? (oui/non) curl: (22) The requested URL returned error: 502
+curl: (22) The requested URL returned error: 502
+curl: (22) The requested URL returned error: 502
+curl: (28) Operation timed out after 5001 milliseconds with 0 bytes received
+curl: (28) Operation timed out after 5000 milliseconds with 0 bytes received
+01:52:01  requêtes=10 échecs=5 saines=1
+curl: (28) Operation timed out after 5000 milliseconds with 0 bytes received
+01:52:20  requêtes=20 échecs=6 saines=1
+01:52:35  requêtes=30 échecs=6 saines=1
+01:52:50  requêtes=40 échecs=6 saines=1
+01:53:05  requêtes=50 échecs=6 saines=1
+01:53:20  requêtes=60 échecs=6 saines=1
+01:53:34  requêtes=70 échecs=6 saines=1
+01:53:49  requêtes=80 échecs=6 saines=2
+Capacité rétablie : i-01688ec3e4e3ac009 i-09ec075296a710b14
+Durée : 131s - requêtes : 80 - échecs : 6
+ÉCHEC
